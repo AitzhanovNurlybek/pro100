@@ -1,11 +1,9 @@
-// Данные живут на устройстве (localStorage) и сами сохраняются в базу.
-// Входа и пароля нет: устройство получает случайный секретный ключ, по нему
-// сервер хранит записи. На другой телефон переносится личной ссылкой с ключом.
+// Записи живут на телефоне (localStorage) и сами сохраняются в аккаунт на сервере.
+// Приложение работает и без сети: изменения уйдут в аккаунт, когда связь вернётся.
 
 const KEY = "prised100-v2";
 const OLD_KEY = "prised100-v1";
-const PKEY = "prised100-key";
-const PVER = "prised100-key-v";
+const AUTH_KEY = "prised100-auth";
 
 export function defaults() {
   return {
@@ -61,71 +59,73 @@ export function loadLocal() {
 export function saveLocal(S) {
   try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { /* переполнено или приватный режим */ }
 }
-
-/* ---------- База ---------- */
-export const cloud = { available: false, key: null, version: 0, status: "idle", lastSync: 0 };
-
-function newKey() {
-  const b = new Uint8Array(24);
-  crypto.getRandomValues(b);
-  return btoa(String.fromCharCode(...b)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-}
-function saveKey() {
-  try { localStorage.setItem(PKEY, cloud.key); localStorage.setItem(PVER, String(cloud.version)); } catch (e) { /* ничего */ }
+export function hasRecords(S) {
+  return !!(S && S.profile);
 }
 
-// Ключ из ссылки (#k=...) важнее сохранённого: так телефон подключается к своим записям.
-// Возвращает true, если ключ пришёл по ссылке.
-export function initKey() {
-  const m = /[#&]k=([\w-]{20,64})/.exec(location.hash);
-  if (m) {
-    cloud.key = m[1];
-    cloud.version = 0;
-    history.replaceState(null, "", location.pathname + location.search);
-    saveKey();
-    return true;
-  }
+/* ---------- Аккаунт ---------- */
+export const cloud = { available: false, checked: false, auth: null, status: "idle", lastSync: 0 };
+try { cloud.auth = JSON.parse(localStorage.getItem(AUTH_KEY) || "null"); } catch (e) { cloud.auth = null; }
+function saveAuth() {
   try {
-    cloud.key = localStorage.getItem(PKEY);
-    cloud.version = +localStorage.getItem(PVER) || 0;
-  } catch (e) { cloud.key = null; }
-  if (!cloud.key) { cloud.key = newKey(); cloud.version = 0; saveKey(); }
-  return false;
-}
-export function shareLink() {
-  return location.origin + "/#k=" + cloud.key;
+    if (cloud.auth) localStorage.setItem(AUTH_KEY, JSON.stringify(cloud.auth));
+    else localStorage.removeItem(AUTH_KEY);
+  } catch (e) { /* ничего */ }
 }
 
-async function call(method, body) {
-  const r = await fetch("/api/state", {
-    method,
-    headers: { "Content-Type": "application/json", "X-Profile-Key": cloud.key },
-    body: body ? JSON.stringify(body) : undefined,
-    cache: "no-store",
-  });
-  let data = {};
-  try { data = await r.json(); } catch (e) { /* пустой ответ */ }
-  return { status: r.status, body: data };
+async function call(path, opts = {}, timeoutMs = 12000) {
+  const headers = { "Content-Type": "application/json" };
+  if (cloud.auth) headers.Authorization = "Bearer " + cloud.auth.token;
+  const ac = new AbortController();
+  const t = setTimeout(() => ac.abort(), timeoutMs);
+  try {
+    const r = await fetch("/api/" + path, { ...opts, headers, cache: "no-store", signal: ac.signal });
+    let body = {};
+    try { body = await r.json(); } catch (e) { /* пустой ответ */ }
+    return { status: r.status, body };
+  } finally {
+    clearTimeout(t);
+  }
 }
 
 export async function checkCloud() {
   try {
-    const r = await fetch("/api/health", { cache: "no-store" });
-    const b = await r.json();
-    cloud.available = r.ok && b.cloud === true;
+    const { status, body } = await call("health", {}, 6000);
+    cloud.available = status === 200 && body.cloud === true;
   } catch (e) {
     cloud.available = false;
   }
+  cloud.checked = true;
   return cloud.available;
 }
 
-export async function pull() {
-  if (!cloud.available) return null;
+export async function authenticate(action, nick, password) {
   try {
-    const { status, body } = await call("GET");
+    const { status, body } = await call("auth", { method: "POST", body: JSON.stringify({ action, nick, password }) });
+    if (status !== 200) return { error: body.error || "Сервер не ответил. Попробуй ещё раз" };
+    cloud.auth = { token: body.token, nick: body.nick, version: 0 };
+    saveAuth();
+    return { ok: true };
+  } catch (e) {
+    return { error: "Нет связи с сервером" };
+  }
+}
+
+export function logout() {
+  cloud.auth = null;
+  cloud.status = "idle";
+  cloud.lastSync = 0;
+  saveAuth();
+}
+
+export async function pull() {
+  if (!cloud.auth) return null;
+  try {
+    const { status, body } = await call("state");
+    if (status === 401) { logout(); return { unauthorized: true }; }
     if (status !== 200) return null;
-    cloud.version = body.version || 0;
-    saveKey();
+    cloud.auth.version = body.version || 0;
+    saveAuth();
     return { data: body.data, version: body.version };
   } catch (e) {
     return null;
@@ -133,23 +133,24 @@ export async function pull() {
 }
 
 export async function push(S) {
-  if (!cloud.available) return {};
+  if (!cloud.auth) return {};
   cloud.status = "syncing";
   try {
-    const { status, body } = await call("PUT", { data: S, baseVersion: cloud.version || 0 });
+    const { status, body } = await call("state", { method: "PUT", body: JSON.stringify({ data: S, baseVersion: cloud.auth.version || 0 }) });
     if (status === 200) {
-      cloud.version = body.version;
-      saveKey();
+      cloud.auth.version = body.version;
+      saveAuth();
       cloud.status = "ok";
       cloud.lastSync = Date.now();
       return { ok: true };
     }
     if (status === 409) {
-      cloud.version = body.version;
-      saveKey();
+      cloud.auth.version = body.version;
+      saveAuth();
       cloud.status = "ok";
       return { conflict: body };
     }
+    if (status === 401) { logout(); return { unauthorized: true }; }
     cloud.status = "error";
     return {};
   } catch (e) {

@@ -119,11 +119,37 @@ const mmss = (sec) => Math.floor(sec / 60) + ":" + String(sec % 60).padStart(2, 
 const dshort = (t) => { const d = new Date(t); return d.getDate() + " " + MONTHS[d.getMonth()]; };
 
 /* ---------- Онбординг ---------- */
+const heroRings3 = (size) => `<div class="ob-rings">${rings([{ p: 0.82, key: "squat" }, { p: 0.64, key: "bench" }, { p: 0.46, key: "week" }], size)}</div>`;
+function splashView() {
+  return `<div class="ob ob-hero">${heroRings3(188)}<h1 class="display">Присед 100</h1></div>`;
+}
+// Первый экран, когда есть сервер: аккаунт создаётся до ввода пятёрок.
+function authView() {
+  const reg = view.authMode !== "login";
+  const v = view.authDraft || { nick: "", password: "" };
+  return `<div class="ob ob-hero auth-screen">
+    ${heroRings3(140)}
+    <h1 class="display">Присед 100</h1>
+    <p class="ob-lead">7 недель до нового максимума в приседе и жиме. Записи хранятся в твоём аккаунте — на любом телефоне.</p>
+    <form class="card auth-form" id="authForm" novalidate>
+      ${seg("auth-mode", [["register", "Новый аккаунт"], ["login", "Вход"]], reg ? "register" : "login")}
+      <div class="fields">
+        <input name="nick" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="Ник" maxlength="20" value="${esc(v.nick)}" required>
+        <input name="password" type="password" autocomplete="${reg ? "new-password" : "current-password"}" placeholder="Пароль${reg ? ", от 6 символов" : ""}" value="${esc(v.password)}" required>
+      </div>
+      <p class="err" id="authErr" role="alert"></p>
+      <button class="btn primary wide" type="submit">${reg ? "Создать аккаунт" : "Войти"}</button>
+      ${reg ? '<p class="muted small">Почта не нужна. Запомни пароль: восстановить его нельзя.</p>' : ""}
+    </form>
+  </div>`;
+}
+const needAuth = () => store.cloud.available && !store.cloud.auth;
+
 function onboardingView() {
-  const ob = view.ob || (view.ob = { step: 0, squat5: 60, bench5: 50, goalSquat: null, goalBench: null });
+  const ob = view.ob || (view.ob = { step: store.cloud.auth ? 1 : 0, squat5: 60, bench5: 50, goalSquat: null, goalBench: null });
   if (ob.step === 0) {
     return `<div class="ob ob-hero">
-      <div class="ob-rings">${rings([{ p: 0.82, key: "squat" }, { p: 0.64, key: "bench" }, { p: 0.46, key: "week" }], 188)}</div>
+      ${heroRings3(188)}
       <h1 class="display">Присед 100</h1>
       <p class="ob-lead">7 недель до нового максимума в приседе и жиме. Приложение говорит, что вешать, сколько отдыхать и когда не спешить.</p>
       <div class="ob-actions">
@@ -415,10 +441,10 @@ function syncLine() {
 function profileView() {
   const p = S.profile, st = S.settings, c = store.cloud;
   let h = `<header class="top"><h1 class="large">Профиль</h1></header>`;
-  if (c.available) {
-    h += `<section class="card account"><div class="avatar ghost">${I.cloud}</div>
-      <div class="acc-info"><b>База подключена</b><span id="syncStatus" class="muted small">${syncLine()}</span></div></section>
-      <section class="card rows link-card"><button class="row" data-act="share"><span class="row-main"><span class="row-title">Открыть на другом телефоне</span><span class="row-sub">Личная ссылка с твоими записями</span></span>${I.chev}</button></section>`;
+  if (c.auth) {
+    h += `<section class="card account"><div class="avatar">${esc(c.auth.nick.slice(0, 1).toUpperCase())}</div>
+      <div class="acc-info"><b>${esc(c.auth.nick)}</b><span id="syncStatus" class="muted small">${syncLine()}</span></div>
+      <button class="btn plain sm" data-act="logout">Выйти</button></section>`;
   } else {
     h += `<p class="muted small pad">Записи хранятся на этом устройстве.</p>`;
   }
@@ -445,7 +471,9 @@ function profileView() {
 function render() {
   const tabbar = $("#tabbar");
   let h;
-  if (!S.profile) { h = onboardingView(); tabbar.hidden = true; }
+  if (view.booting) { h = splashView(); tabbar.hidden = true; }
+  else if (needAuth()) { h = authView(); tabbar.hidden = true; }
+  else if (!S.profile) { h = onboardingView(); tabbar.hidden = true; }
   else {
     tabbar.hidden = false;
     if (view.sid) { const s = findSession(view.sid); h = s ? sessionHTML(s, false) : todayView(); }
@@ -626,7 +654,7 @@ function celebrateHTML(s, after, fresh) {
 /* ---------- Синхронизация ---------- */
 let syncT = null;
 function scheduleSync() {
-  if (!store.cloud.available) return;
+  if (!store.cloud.auth) return;
   clearTimeout(syncT);
   syncT = setTimeout(syncNow, 1200);
 }
@@ -634,7 +662,7 @@ function updateSyncUI() { const el = $("#syncStatus"); if (el) el.textContent = 
 async function syncNow() {
   clearTimeout(syncT); syncT = null;
   // Пропускаем только совсем новый телефон, где ещё ничего не вводили.
-  if (!store.cloud.available || (!S.profile && !S.meta.updatedAt)) return;
+  if (!store.cloud.auth || (!S.profile && !S.meta.updatedAt)) return;
   updateSyncUI();
   const r = await store.push(S);
   if (r.conflict) {
@@ -643,29 +671,22 @@ async function syncNow() {
       S = store.normalize(srv); store.saveLocal(S); invalidate(); render();
       toast("Подтянул записи с другого телефона");
     } else scheduleSync();
-  }
+  } else if (r.unauthorized) { toast("Войди в аккаунт заново"); render(); }
   updateSyncUI();
 }
-// При запуске: в базе свежее — берём оттуда, на телефоне свежее — отправляем.
-// fromLink: телефон открыли по личной ссылке — записи из базы главнее.
-async function adoptOrPush(fromLink) {
+// При запуске и после входа: в аккаунте свежее — берём оттуда, на телефоне свежее — отправляем.
+// afterLogin: человек только что вошёл — записи аккаунта главнее того, что лежало на телефоне.
+async function adoptOrPush(afterLogin) {
   const r = await store.pull();
   if (!r) return;
+  if (r.unauthorized) { toast("Войди в аккаунт заново"); return; }
   const srv = r.data;
-  if (!srv) { await syncNow(); return; }
+  const srvEmpty = !srv || (!srv.profile && !(srv.meta && srv.meta.updatedAt));
+  if (srvEmpty) { if (S.profile) await syncNow(); return; }
   const srvNewer = ((srv.meta && srv.meta.updatedAt) || 0) >= (S.meta.updatedAt || 0);
-  if (fromLink || srvNewer) {
-    S = store.normalize(srv); store.saveLocal(S); invalidate(); view.ob = null; render();
-    if (fromLink) toast("Записи подтянуты");
+  if (afterLogin || srvNewer) {
+    S = store.normalize(srv); store.saveLocal(S); invalidate(); view.ob = null;
   } else await syncNow();
-}
-function shareSheet() {
-  const link = store.shareLink();
-  return `<h2>Открыть на другом телефоне</h2>
-    <p class="muted">Открой эту ссылку на втором телефоне — там появятся твои записи и дальше будут сохраняться в одно место. Не публикуй её: по ней видно и можно менять твой прогресс.</p>
-    <div class="link-box num">${esc(link)}</div>
-    <div class="stack"><button class="btn primary wide" data-act="copy-link">Скопировать ссылку</button>
-    ${navigator.share ? '<button class="btn tinted wide" data-act="send-link">Отправить себе</button>' : ""}</div>`;
 }
 
 /* ---------- Действия ---------- */
@@ -829,19 +850,29 @@ document.addEventListener("click", (ev) => {
 
   if (act === "rest") { S.settings[b.dataset.k] = +b.dataset.v; commit(); return render(); }
   if (act === "sound") { S.settings.sound = !S.settings.sound; commit(); return render(); }
-  if (act === "share") return openSheet(shareSheet());
-  if (act === "copy-link") {
-    const link = store.shareLink();
-    const done = () => toast("Ссылка скопирована");
-    try { navigator.clipboard.writeText(link).then(done, () => toast("Выдели ссылку и скопируй вручную")); } catch (e) { toast("Выдели ссылку и скопируй вручную"); }
-    return;
+  if (act === "auth-mode") {
+    const f = $("#authForm");
+    if (f) view.authDraft = { nick: f.nick.value, password: f.password.value };
+    view.authMode = b.dataset.v;
+    return render();
   }
-  if (act === "send-link") {
-    try { navigator.share({ title: "Присед 100", url: store.shareLink() }).catch(() => {}); } catch (e) { /* отменили */ }
+  if (act === "logout") {
+    return openSheet(`<h2>Выйти из аккаунта?</h2><p class="muted">Записи останутся в аккаунте и вернутся, когда войдёшь снова. С этого телефона они уберутся.</p>
+      <div class="stack"><button class="btn destructive wide" data-act="logout-yes">Выйти</button><button class="btn tinted wide" data-act="sheet-close">Отмена</button></div>`);
+  }
+  if (act === "logout-yes") {
+    (async () => {
+      if (syncT) await syncNow();
+      store.logout();
+      S = store.defaults(); store.saveLocal(S); invalidate();
+      stopTimer(); closeSheet();
+      view.ob = null; view.tab = "today"; view.sid = null; view.authMode = "login"; view.authDraft = null;
+      render(); window.scrollTo(0, 0);
+    })();
     return;
   }
   if (act === "reset") {
-    return openSheet(`<h2>Стереть все записи?</h2><p class="muted">Удалятся отметки, веса и значки${store.cloud.available ? " — и на телефоне, и в базе" : ""}. Это нельзя отменить.</p>
+    return openSheet(`<h2>Стереть все записи?</h2><p class="muted">Удалятся отметки, веса и значки${store.cloud.auth ? " — и на телефоне, и в аккаунте" : ""}. Это нельзя отменить.</p>
       <div class="stack"><button class="btn destructive wide" data-act="reset-yes">Стереть</button><button class="btn tinted wide" data-act="sheet-close">Отмена</button></div>`);
   }
   if (act === "reset-yes") {
@@ -874,6 +905,31 @@ document.addEventListener("change", (ev) => {
   }
 });
 
+document.addEventListener("submit", async (ev) => {
+  if (ev.target.id !== "authForm") return;
+  ev.preventDefault();
+  const f = ev.target, err = $("#authErr"), btn = f.querySelector('[type="submit"]');
+  const nick = f.nick.value.trim(), password = f.password.value;
+  if (nick.length < 3) { err.textContent = "Ник — от 3 символов"; return; }
+  if (password.length < 6) { err.textContent = "Пароль — от 6 символов"; return; }
+  btn.disabled = true; err.textContent = "";
+  const mode = view.authMode === "login" ? "login" : "register";
+  const r = await store.authenticate(mode, nick, password);
+  btn.disabled = false;
+  if (r.error) { err.textContent = r.error; return; }
+  view.authDraft = null;
+  if (mode === "register") {
+    if (S.profile) await syncNow();
+    view.ob = null;
+    toast("Аккаунт создан");
+  } else {
+    await adoptOrPush(true);
+    toast("С возвращением, " + store.cloud.auth.nick);
+  }
+  view.tab = "today"; view.animate = true;
+  render(); window.scrollTo(0, 0);
+});
+
 /* ---------- Компактная шапка: появляется, когда большой заголовок уехал вверх ---------- */
 function onScroll() {
   const nb = $("#navbar");
@@ -882,16 +938,20 @@ function onScroll() {
 window.addEventListener("scroll", onScroll, { passive: true });
 
 /* ---------- Запуск ---------- */
-const fromLink = location.protocol !== "file:" && store.initKey();
+// Пока не знаем, есть ли сервер, показываем заставку — чтобы экран входа
+// не мелькал после онбординга. Вошедший раньше сразу видит свои записи.
+const onDisk = location.protocol === "file:";
+view.booting = !onDisk && !store.cloud.auth;
 render();
-// Открыт с диска (однофайловая версия) — сервера нет, базу не спрашиваем.
-if (location.protocol !== "file:") store.checkCloud().then(async (ok) => {
-  if (!ok) return;
-  await adoptOrPush(fromLink);
+// Открыт с диска (однофайловая версия) — сервера нет, аккаунтов нет.
+if (!onDisk) store.checkCloud().then(async (ok) => {
+  view.booting = false;
+  if (ok && store.cloud.auth) await adoptOrPush(false);
+  view.animate = true;
   render();
 });
 // Связь вернулась или приложение свернули — сохраняем сразу, не дожидаясь таймера.
-window.addEventListener("online", () => { if (store.cloud.available) syncNow(); });
+window.addEventListener("online", () => { if (store.cloud.auth) syncNow(); });
 document.addEventListener("visibilitychange", () => { if (document.hidden && syncT) syncNow(); });
 if ("serviceWorker" in navigator && location.protocol !== "file:") {
   window.addEventListener("load", () => navigator.serviceWorker.register("/sw.js").catch(() => {}));

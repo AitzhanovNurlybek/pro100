@@ -15,7 +15,7 @@ const program = strip(read("js/program.js"));
 const game = strip(read("js/game.js"));
 const storeSrc = strip(read("js/store.js"));
 const app = strip(read("js/app.js"));
-const storeNames = ["defaults", "normalize", "loadLocal", "saveLocal", "cloud", "initKey", "shareLink", "checkCloud", "pull", "push"];
+const storeNames = ["defaults", "normalize", "loadLocal", "saveLocal", "hasRecords", "cloud", "checkCloud", "authenticate", "logout", "pull", "push"];
 
 const js = `(function(){"use strict";
 ${program}

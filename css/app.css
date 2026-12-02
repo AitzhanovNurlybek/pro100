@@ -604,6 +604,12 @@ body.has-timer .app { padding-bottom: calc(var(--tabbar-h) + env(safe-area-inset
   .tabbar, .timer { background: var(--card); -webkit-backdrop-filter: none; backdrop-filter: none; }
 }
 
-/* Личная ссылка */
-.link-card { margin-top: -6px; }
-.link-box { margin: 4px 0 0; padding: 12px 14px; border-radius: 14px; background: var(--fill2); font-size: 14px; word-break: break-all; color: var(--label2); user-select: all; -webkit-user-select: all; }
+/* Экран входа */
+.auth-screen { padding-bottom: 24px; }
+.auth-screen .ob-rings { margin-bottom: 16px; }
+.auth-screen .ob-lead { margin-bottom: 22px; }
+.auth-form { text-align: left; padding: 16px; animation: rise .7s .18s var(--ease) both; }
+.auth-form .seg { margin: 0 0 12px; }
+.auth-form .fields { background: var(--fill2); border-radius: 14px; padding: 0 14px; }
+.auth-form .err { margin: 8px 2px; }
+.auth-form .muted { margin: 12px 4px 0; text-align: center; }

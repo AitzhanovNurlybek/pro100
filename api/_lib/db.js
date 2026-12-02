@@ -24,14 +24,23 @@ export function db() {
 // RLS включаем без политик: если база в Supabase, таблицы не будут видны через
 // её публичный REST API. Наше прямое подключение владельцем таблиц RLS обходит.
 const SCHEMA = `
-create table if not exists p100_profiles (
-  id text primary key,
+create table if not exists p100_users (
+  id uuid primary key default gen_random_uuid(),
+  nick text not null,
+  nick_key text not null unique,
+  pass_hash text not null,
+  failed int not null default 0,
+  locked_until timestamptz,
+  created_at timestamptz not null default now()
+);
+create table if not exists p100_states (
+  user_id uuid primary key references p100_users(id) on delete cascade,
   data jsonb not null,
   version int not null default 1,
-  created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
-alter table p100_profiles enable row level security;
+alter table p100_users enable row level security;
+alter table p100_states enable row level security;
 `;
 
 export async function ready_() {

@@ -1,8 +1,8 @@
 // Офлайн-режим: в зале без связи приложение всё равно открывается.
 // Сначала сеть (чтобы сразу видеть обновления), без сети — из кэша.
-const CACHE = "p100-v2";
+const CACHE = "p100-v3";
 const SHELL = [
-  "/", "/index.html", "/css/app.css?v=2", "/js/app.js?v=2", "/js/program.js", "/js/game.js", "/js/store.js",
+  "/", "/index.html", "/css/app.css?v=3", "/js/app.js?v=3", "/js/program.js", "/js/game.js", "/js/store.js",
   "/manifest.webmanifest", "/icons/icon.svg", "/icons/icon-192.png", "/icons/apple-touch-icon.png",
 ];
 
