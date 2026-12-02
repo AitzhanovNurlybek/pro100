@@ -1,0 +1,16 @@
+{
+  "name": "prised100",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Присед 100 — тренер в телефоне: 7 недель до нового максимума в приседе и жиме",
+  "scripts": {
+    "dev": "node dev-server.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "postgres": "^3.4.7"
+  }
+}

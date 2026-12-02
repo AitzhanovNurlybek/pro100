@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Присед 100 — тренер в телефоне</title>
+<meta name="description" content="7 недель до нового максимума в приседе и жиме. Веса, блины, отдых и прогресс — без тренера и без подписки.">
+<meta name="theme-color" content="#F2F2F7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Присед 100">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta property="og:title" content="Присед 100">
+<meta property="og:description" content="Тренер в телефоне: 7 недель до нового максимума в приседе и жиме.">
+<meta property="og:image" content="/icons/og.png">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+<link rel="stylesheet" href="/css/app.css?v=2">
+</head>
+<body>
+<main id="app" class="app" aria-live="polite"></main>
+<header id="navbar" class="navbar" aria-hidden="true"><span id="navTitle"></span></header>
+
+<div id="timer" class="timer" hidden>
+  <svg class="t-ring" viewBox="0 0 36 36" aria-hidden="true">
+    <defs><linearGradient id="tg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FF2D55"/><stop offset="1" stop-color="#FF8A3D"/></linearGradient></defs>
+    <circle cx="18" cy="18" r="15" fill="none" stroke="rgba(255,45,85,.2)" stroke-width="4"/>
+    <circle id="tring" cx="18" cy="18" r="15" fill="none" stroke="url(#tg)" stroke-width="4" stroke-linecap="round"
+      stroke-dasharray="94.25" stroke-dashoffset="0" transform="rotate(-90 18 18)"/>
+  </svg>
+  <div class="t-text"><span id="tlabel">Отдых</span><b id="ttime" class="num">0:00</b></div>
+  <button class="t-btn" data-act="t-add">+30 с</button>
+  <button class="t-btn icon" data-act="t-stop" aria-label="Остановить таймер">✕</button>
+</div>
+
+<nav id="tabbar" class="tabbar" aria-label="Разделы">
+  <button data-act="tab" data-tab="today"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M2 12h20"/><rect x="5" y="7" width="3" height="10" rx="1"/><rect x="16" y="7" width="3" height="10" rx="1"/></svg><span>Сегодня</span></button>
+  <button data-act="tab" data-tab="plan"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/></svg><span>План</span></button>
+  <button data-act="tab" data-tab="progress"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19V11M10 19V5M16 19v-6M22 19H2"/></svg><span>Прогресс</span></button>
+  <button data-act="tab" data-tab="profile"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg><span>Профиль</span></button>
+</nav>
+
+<div id="scrim" class="scrim" hidden></div>
+<section id="sheet" class="sheet" role="dialog" aria-modal="true" hidden>
+  <div id="sheetHandle" class="sheet-handle"><i></i></div>
+  <div id="sheetBody" class="sheet-body"></div>
+</section>
+<div id="toast" class="toast" role="status"></div>
+
+<noscript><p style="padding:24px">Для работы приложения нужен JavaScript.</p></noscript>
+<script type="module" src="/js/app.js?v=2"></script>
+</body>
+</html>
