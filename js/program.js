@@ -51,12 +51,54 @@ export function goalTone(five, goal) {
 const sets = (w, r, n) => Array.from({ length: n }, () => ({ w, r }));
 const acc = (id, name, n, reps, note, rest) => ({ id, name, acc: true, n, reps, note: note || "", rest: rest || 0 });
 
+/* ---------- Сроки ---------- */
+// Длина цикла по готовой формуле: насколько цель выше расчётного максимума сейчас.
+// До +12% — стандартные 7 недель (6 рабочих + неделя теста), смелее — 8.
+export function weeksFor(p) {
+  const k = Math.max(p.goalSquat / est(p.squat5, 5, 8.5), p.goalBench / est(p.bench5, 5, 8.5));
+  return k > 1.12 ? 8 : 7;
+}
+export function weeksReason(n) {
+  return n === 8 ? "Цель смелая — добавили неделю, чтобы прибавлять плавнее" : "Цель реальная — стандартный цикл: 6 недель работы и неделя теста";
+}
+const pad = (n) => String(n).padStart(2, "0");
+export const isoDate = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+export function parseISO(s) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s || "");
+  return m ? new Date(+m[1], +m[2] - 1, +m[3]) : null;
+}
+export const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
+export function planDates(p) {
+  const weeks = p.weeks || 7;
+  const start = parseISO(p.startDate) || new Date(new Date(p.startedAt || Date.now()).setHours(0, 0, 0, 0));
+  return { weeks, start, test: addDays(start, (weeks - 1) * 7 + 2) };
+}
+// Дни внутри недели: пн, вт, чт, сб (от дня старта). В последней неделе — разгрузка и тест через день.
+const DAY_OFF = [0, 1, 3, 5];
+
+// Исходная программа задана на 7 недель. Для другой длины неделя i плана берёт
+// точку p исходной программы: неделя 1 — проверка, последняя — тест, между ними
+// рабочие недели растягиваются линейно, веса интерполируются.
+function tplPos(i, N) {
+  if (i <= 1) return 1;
+  if (i >= N) return 7;
+  return 2 + ((i - 2) * 4) / (N - 3);
+}
+function interp(table, p) {
+  const lo = Math.floor(p), hi = Math.ceil(p);
+  if (lo === hi || table[hi] == null) return table[lo];
+  return table[lo] + (table[hi] - table[lo]) * (p - lo);
+}
+const near = (table, p) => table[Math.min(Math.max(Math.round(p), 1), 6)] || table[Math.round(p)];
+
 export function buildPlan(S) {
   const p = S.profile;
   const logs = S.logs || {};
+  const { weeks: N, start } = planDates(p);
   const five = { squat: p.squat5, bench: p.bench5 };
   const goal = { squat: p.goalSquat, bench: p.goalBench };
   const k = (lift) => five[lift] / REF[lift];
+  const H = (lift, i) => interp(HEAVY[lift], tplPos(i, N));
   // Если тяжёлый день недели w прошёл на 9–10, следующая неделя повторяет вес:
   // сдвигаем все последующие веса вниз на шаг этой недели.
   const hard = (lift, w) => {
@@ -66,44 +108,49 @@ export function buildPlan(S) {
   };
   const adj = (lift, week) => {
     let a = 0;
-    for (let w = 2; w < week && w <= 6; w++) if (hard(lift, w)) a += HEAVY[lift][w] - HEAVY[lift][w + 1];
+    for (let w = 2; w < week && w <= N - 1; w++) if (hard(lift, w)) a += H(lift, w) - H(lift, w + 1);
     return a;
   };
   const W = (lift, raw, week) => r25((raw + adj(lift, week)) * k(lift));
   const main = (id, lift, name, kind, list) => ({ id, lift, name, kind, sets: list });
+  const date = (w, n) => addDays(start, (w - 1) * 7 + (w === N ? (n === 1 ? 0 : 2) : DAY_OFF[n - 1]));
+  const volW = (table, lift, pos) => interp(Object.fromEntries(Object.entries(table[lift]).map(([kk, v]) => [kk, v[0]])), pos);
 
   const out = [];
-  for (let w = 1; w <= 6; w++) {
+  for (let w = 1; w <= N - 1; w++) {
+    const pos = tplPos(w, N);
+    const rs = (lift) => near(HEAVY_RS[lift], Math.max(2, pos));
     const sqH = w === 1
       ? { id: "sq", lift: "squat", name: "Присед", kind: "calib" }
-      : main("sq", "squat", "Присед", "heavy", sets(W("squat", HEAVY.squat[w], w), HEAVY_RS.squat[w][0], HEAVY_RS.squat[w][1]));
+      : main("sq", "squat", "Присед", "heavy", sets(W("squat", H("squat", w), w), rs("squat")[0], rs("squat")[1]));
     const bpH = w === 1
       ? { id: "bp", lift: "bench", name: "Жим лёжа", kind: "calib" }
-      : main("bp", "bench", "Жим лёжа", "heavy", sets(W("bench", HEAVY.bench[w], w), HEAVY_RS.bench[w][0], HEAVY_RS.bench[w][1]));
-    const v = (lift) => VOL[lift][w], pz = (lift) => PAUSE[lift][w];
+      : main("bp", "bench", "Жим лёжа", "heavy", sets(W("bench", H("bench", w), w), rs("bench")[0], rs("bench")[1]));
+    const v = (lift) => { const x = near(VOL[lift], pos); return [volW(VOL, lift, pos), x[1], x[2]]; };
+    const pz = (lift) => { const x = near(PAUSE[lift], pos); return [volW(PAUSE, lift, pos), x[1], x[2]]; };
 
-    out.push({ id: `w${w}d1`, week: w, n: 1, title: "Тяжёлый присед", ex: [
+    out.push({ id: `w${w}d1`, week: w, n: 1, date: date(w, 1), title: "Тяжёлый присед", ex: [
       sqH,
       main("bpv", "bench", "Жим лёжа", "vol", sets(W("bench", v("bench")[0], w), v("bench")[1], v("bench")[2])),
       acc("a1", "Тяга штанги в наклоне", 4, "8–10", "1–2 повтора в запасе: поясница нужна для приседа.", 120),
       acc("a2", "Махи гантелями в стороны", 3, "12–15", "Последний подход можно в отказ. Без раскачки."),
       acc("a3", "Сгибания на бицепс", 3, "10–12", "Последний подход можно в отказ."),
     ] });
-    out.push({ id: `w${w}d2`, week: w, n: 2, title: "Тяжёлый жим", ex: [
+    out.push({ id: `w${w}d2`, week: w, n: 2, date: date(w, 2), title: "Тяжёлый жим", ex: [
       bpH,
       acc("b1", "Подтягивания", 4, "5–8", "1–2 в запасе. Если 8 идут легко — добавь вес на пояс.", 120),
       acc("b2", "Жим гантелей сидя", 3, "8–10", "1–2 в запасе: плечи нужны для жима.", 120),
       acc("b3", "Разгибания на трицепс из-за головы", 3, "10–12", "Ноет локоть — замени на разгибания на блоке."),
       acc("b4", "Обратные разведения", 3, "15", "Лёгкий вес, локти в стороны. Можно в отказ."),
     ] });
-    out.push({ id: `w${w}d3`, week: w, n: 3, title: "Объёмный присед", ex: [
+    out.push({ id: `w${w}d3`, week: w, n: 3, date: date(w, 3), title: "Объёмный присед", ex: [
       main("sqv", "squat", "Присед", "vol", sets(W("squat", v("squat")[0], w), v("squat")[1], v("squat")[2])),
       acc("c1", "Румынская тяга", 3, "8", "Лёгкая, 3 повтора в запасе. Не в отказ.", 120),
       acc("c2", "Сгибания ног в тренажёре", 3, "10–12", "Последний подход можно в отказ."),
       acc("c3", "Подъёмы на икры", 3, "12–15", "Пауза 1–2 с внизу."),
       acc("c4", "Пресс", 3, "10–15", "Можно до отказа."),
     ] });
-    out.push({ id: `w${w}d4`, week: w, n: 4, title: "Паузы и техника", ex: [
+    out.push({ id: `w${w}d4`, week: w, n: 4, date: date(w, 4), title: "Паузы и техника", ex: [
       main("sqp", "squat", "Присед с паузой", "pause", sets(W("squat", pz("squat")[0], w), pz("squat")[1], pz("squat")[2])),
       main("bpp", "bench", "Жим с паузой", "pause", sets(W("bench", pz("bench")[0], w), pz("bench")[1], pz("bench")[2])),
       acc("d1", "Горизонтальная тяга в тренажёре", 3, "10–12", "Последний подход можно в отказ."),
@@ -111,13 +158,13 @@ export function buildPlan(S) {
       acc("d3", "Бицепс + трицепс суперсетом", 3, "12", "Сначала бицепс, сразу трицепс, потом отдых."),
     ] });
   }
-  out.push({ id: "w7d1", week: 7, n: 1, title: "Разгрузка", ex: [
-    main("sql", "squat", "Присед", "light", sets(W("squat", 60, 7), 3, 2)),
-    main("bpl", "bench", "Жим лёжа", "light", sets(W("bench", 50, 7), 3, 2)),
+  out.push({ id: `w${N}d1`, week: N, n: 1, date: date(N, 1), title: "Разгрузка", ex: [
+    main("sql", "squat", "Присед", "light", sets(W("squat", 60, N), 3, 2)),
+    main("bpl", "bench", "Жим лёжа", "light", sets(W("bench", 50, N), 3, 2)),
   ] });
   // У жима шаги между попытками меньше: 72,5 → 77,5 → 80 при цели 80.
   const tries = (g, f2) => [0.9, f2, 1].map((f) => ({ w: r25(g * f), r: 1 }));
-  out.push({ id: "w7d2", week: 7, n: 2, title: "Тест", ex: [
+  out.push({ id: `w${N}d2`, week: N, n: 2, date: date(N, 2), title: "Тест", ex: [
     main("sqt", "squat", "Присед", "test", tries(goal.squat, 0.95)),
     main("bpt", "bench", "Жим лёжа", "test", tries(goal.bench, 0.97)),
   ] });

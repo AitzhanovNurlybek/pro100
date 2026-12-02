@@ -632,6 +632,18 @@ body.has-timer .app { padding-bottom: calc(var(--tabbar-h) + env(safe-area-inset
 .auth-form .err { margin: 8px 2px; }
 .auth-form .muted { margin: 12px 4px 0; text-align: center; }
 
+/* Сроки: выбор даты, итог плана, отсчёт до теста */
+.date-input { border: 0; background: var(--fill2); border-radius: 11px; padding: 9px 12px; font-size: 16px; font-weight: 600; font-family: var(--rounded); color: var(--label); color-scheme: inherit; }
+.plan-sum { display: flex; flex-direction: column; gap: 12px; margin: 0 0 20px; padding: 16px; border-radius: 22px; background: radial-gradient(120% 140% at 0% 0%, #2A1218 0%, #111114 45%, #0B0F1A 100%); color: #fff; box-shadow: 0 18px 40px -18px rgba(0, 0, 0, .55); }
+.ps-row { display: flex; align-items: center; gap: 14px; }
+.ps-num { width: 48px; height: 48px; flex: none; display: grid; place-items: center; border-radius: 14px; font-size: 26px; font-weight: 800; background: linear-gradient(145deg, var(--sq1), var(--sq2)); box-shadow: 0 8px 18px -8px var(--sq1); }
+.ps-ico { width: 48px; height: 48px; flex: none; display: grid; place-items: center; border-radius: 14px; font-size: 24px; background: rgba(255, 255, 255, .08); }
+.ps-txt { display: flex; flex-direction: column; min-width: 0; }
+.ps-txt b { font-size: 17px; }
+.ps-txt small { font-size: 13px; color: rgba(255, 255, 255, .6); }
+.countdown { margin: 6px 0 0; font-size: 15px; color: var(--label2); }
+.countdown b { color: var(--label); font-weight: 800; }
+
 </style>
 </head>
 <body>
@@ -720,12 +732,54 @@ function goalTone(five, goal) {
 const sets = (w, r, n) => Array.from({ length: n }, () => ({ w, r }));
 const acc = (id, name, n, reps, note, rest) => ({ id, name, acc: true, n, reps, note: note || "", rest: rest || 0 });
 
+/* ---------- Сроки ---------- */
+// Длина цикла по готовой формуле: насколько цель выше расчётного максимума сейчас.
+// До +12% — стандартные 7 недель (6 рабочих + неделя теста), смелее — 8.
+function weeksFor(p) {
+  const k = Math.max(p.goalSquat / est(p.squat5, 5, 8.5), p.goalBench / est(p.bench5, 5, 8.5));
+  return k > 1.12 ? 8 : 7;
+}
+function weeksReason(n) {
+  return n === 8 ? "Цель смелая — добавили неделю, чтобы прибавлять плавнее" : "Цель реальная — стандартный цикл: 6 недель работы и неделя теста";
+}
+const pad = (n) => String(n).padStart(2, "0");
+const isoDate = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+function parseISO(s) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s || "");
+  return m ? new Date(+m[1], +m[2] - 1, +m[3]) : null;
+}
+const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
+function planDates(p) {
+  const weeks = p.weeks || 7;
+  const start = parseISO(p.startDate) || new Date(new Date(p.startedAt || Date.now()).setHours(0, 0, 0, 0));
+  return { weeks, start, test: addDays(start, (weeks - 1) * 7 + 2) };
+}
+// Дни внутри недели: пн, вт, чт, сб (от дня старта). В последней неделе — разгрузка и тест через день.
+const DAY_OFF = [0, 1, 3, 5];
+
+// Исходная программа задана на 7 недель. Для другой длины неделя i плана берёт
+// точку p исходной программы: неделя 1 — проверка, последняя — тест, между ними
+// рабочие недели растягиваются линейно, веса интерполируются.
+function tplPos(i, N) {
+  if (i <= 1) return 1;
+  if (i >= N) return 7;
+  return 2 + ((i - 2) * 4) / (N - 3);
+}
+function interp(table, p) {
+  const lo = Math.floor(p), hi = Math.ceil(p);
+  if (lo === hi || table[hi] == null) return table[lo];
+  return table[lo] + (table[hi] - table[lo]) * (p - lo);
+}
+const near = (table, p) => table[Math.min(Math.max(Math.round(p), 1), 6)] || table[Math.round(p)];
+
 function buildPlan(S) {
   const p = S.profile;
   const logs = S.logs || {};
+  const { weeks: N, start } = planDates(p);
   const five = { squat: p.squat5, bench: p.bench5 };
   const goal = { squat: p.goalSquat, bench: p.goalBench };
   const k = (lift) => five[lift] / REF[lift];
+  const H = (lift, i) => interp(HEAVY[lift], tplPos(i, N));
   // Если тяжёлый день недели w прошёл на 9–10, следующая неделя повторяет вес:
   // сдвигаем все последующие веса вниз на шаг этой недели.
   const hard = (lift, w) => {
@@ -735,44 +789,49 @@ function buildPlan(S) {
   };
   const adj = (lift, week) => {
     let a = 0;
-    for (let w = 2; w < week && w <= 6; w++) if (hard(lift, w)) a += HEAVY[lift][w] - HEAVY[lift][w + 1];
+    for (let w = 2; w < week && w <= N - 1; w++) if (hard(lift, w)) a += H(lift, w) - H(lift, w + 1);
     return a;
   };
   const W = (lift, raw, week) => r25((raw + adj(lift, week)) * k(lift));
   const main = (id, lift, name, kind, list) => ({ id, lift, name, kind, sets: list });
+  const date = (w, n) => addDays(start, (w - 1) * 7 + (w === N ? (n === 1 ? 0 : 2) : DAY_OFF[n - 1]));
+  const volW = (table, lift, pos) => interp(Object.fromEntries(Object.entries(table[lift]).map(([kk, v]) => [kk, v[0]])), pos);
 
   const out = [];
-  for (let w = 1; w <= 6; w++) {
+  for (let w = 1; w <= N - 1; w++) {
+    const pos = tplPos(w, N);
+    const rs = (lift) => near(HEAVY_RS[lift], Math.max(2, pos));
     const sqH = w === 1
       ? { id: "sq", lift: "squat", name: "Присед", kind: "calib" }
-      : main("sq", "squat", "Присед", "heavy", sets(W("squat", HEAVY.squat[w], w), HEAVY_RS.squat[w][0], HEAVY_RS.squat[w][1]));
+      : main("sq", "squat", "Присед", "heavy", sets(W("squat", H("squat", w), w), rs("squat")[0], rs("squat")[1]));
     const bpH = w === 1
       ? { id: "bp", lift: "bench", name: "Жим лёжа", kind: "calib" }
-      : main("bp", "bench", "Жим лёжа", "heavy", sets(W("bench", HEAVY.bench[w], w), HEAVY_RS.bench[w][0], HEAVY_RS.bench[w][1]));
-    const v = (lift) => VOL[lift][w], pz = (lift) => PAUSE[lift][w];
+      : main("bp", "bench", "Жим лёжа", "heavy", sets(W("bench", H("bench", w), w), rs("bench")[0], rs("bench")[1]));
+    const v = (lift) => { const x = near(VOL[lift], pos); return [volW(VOL, lift, pos), x[1], x[2]]; };
+    const pz = (lift) => { const x = near(PAUSE[lift], pos); return [volW(PAUSE, lift, pos), x[1], x[2]]; };
 
-    out.push({ id: `w${w}d1`, week: w, n: 1, title: "Тяжёлый присед", ex: [
+    out.push({ id: `w${w}d1`, week: w, n: 1, date: date(w, 1), title: "Тяжёлый присед", ex: [
       sqH,
       main("bpv", "bench", "Жим лёжа", "vol", sets(W("bench", v("bench")[0], w), v("bench")[1], v("bench")[2])),
       acc("a1", "Тяга штанги в наклоне", 4, "8–10", "1–2 повтора в запасе: поясница нужна для приседа.", 120),
       acc("a2", "Махи гантелями в стороны", 3, "12–15", "Последний подход можно в отказ. Без раскачки."),
       acc("a3", "Сгибания на бицепс", 3, "10–12", "Последний подход можно в отказ."),
     ] });
-    out.push({ id: `w${w}d2`, week: w, n: 2, title: "Тяжёлый жим", ex: [
+    out.push({ id: `w${w}d2`, week: w, n: 2, date: date(w, 2), title: "Тяжёлый жим", ex: [
       bpH,
       acc("b1", "Подтягивания", 4, "5–8", "1–2 в запасе. Если 8 идут легко — добавь вес на пояс.", 120),
       acc("b2", "Жим гантелей сидя", 3, "8–10", "1–2 в запасе: плечи нужны для жима.", 120),
       acc("b3", "Разгибания на трицепс из-за головы", 3, "10–12", "Ноет локоть — замени на разгибания на блоке."),
       acc("b4", "Обратные разведения", 3, "15", "Лёгкий вес, локти в стороны. Можно в отказ."),
     ] });
-    out.push({ id: `w${w}d3`, week: w, n: 3, title: "Объёмный присед", ex: [
+    out.push({ id: `w${w}d3`, week: w, n: 3, date: date(w, 3), title: "Объёмный присед", ex: [
       main("sqv", "squat", "Присед", "vol", sets(W("squat", v("squat")[0], w), v("squat")[1], v("squat")[2])),
       acc("c1", "Румынская тяга", 3, "8", "Лёгкая, 3 повтора в запасе. Не в отказ.", 120),
       acc("c2", "Сгибания ног в тренажёре", 3, "10–12", "Последний подход можно в отказ."),
       acc("c3", "Подъёмы на икры", 3, "12–15", "Пауза 1–2 с внизу."),
       acc("c4", "Пресс", 3, "10–15", "Можно до отказа."),
     ] });
-    out.push({ id: `w${w}d4`, week: w, n: 4, title: "Паузы и техника", ex: [
+    out.push({ id: `w${w}d4`, week: w, n: 4, date: date(w, 4), title: "Паузы и техника", ex: [
       main("sqp", "squat", "Присед с паузой", "pause", sets(W("squat", pz("squat")[0], w), pz("squat")[1], pz("squat")[2])),
       main("bpp", "bench", "Жим с паузой", "pause", sets(W("bench", pz("bench")[0], w), pz("bench")[1], pz("bench")[2])),
       acc("d1", "Горизонтальная тяга в тренажёре", 3, "10–12", "Последний подход можно в отказ."),
@@ -780,13 +839,13 @@ function buildPlan(S) {
       acc("d3", "Бицепс + трицепс суперсетом", 3, "12", "Сначала бицепс, сразу трицепс, потом отдых."),
     ] });
   }
-  out.push({ id: "w7d1", week: 7, n: 1, title: "Разгрузка", ex: [
-    main("sql", "squat", "Присед", "light", sets(W("squat", 60, 7), 3, 2)),
-    main("bpl", "bench", "Жим лёжа", "light", sets(W("bench", 50, 7), 3, 2)),
+  out.push({ id: `w${N}d1`, week: N, n: 1, date: date(N, 1), title: "Разгрузка", ex: [
+    main("sql", "squat", "Присед", "light", sets(W("squat", 60, N), 3, 2)),
+    main("bpl", "bench", "Жим лёжа", "light", sets(W("bench", 50, N), 3, 2)),
   ] });
   // У жима шаги между попытками меньше: 72,5 → 77,5 → 80 при цели 80.
   const tries = (g, f2) => [0.9, f2, 1].map((f) => ({ w: r25(g * f), r: 1 }));
-  out.push({ id: "w7d2", week: 7, n: 2, title: "Тест", ex: [
+  out.push({ id: `w${N}d2`, week: N, n: 2, date: date(N, 2), title: "Тест", ex: [
     main("sqt", "squat", "Присед", "test", tries(goal.squat, 0.95)),
     main("bpt", "bench", "Жим лёжа", "test", tries(goal.bench, 0.97)),
   ] });
@@ -912,7 +971,7 @@ function computeGame(S, sessions) {
   xp += records * 40;
 
   const cal1 = S.logs.w1d1, cal2 = S.logs.w1d2;
-  const test = S.logs.w7d2;
+  const test = S.logs[sessions[sessions.length - 1].id]; // последняя тренировка плана — тест
   const seen = S.seenBadges || [];
   const badges = [
     { id: "first", icon: "🏁", name: "Старт", desc: "Закрыть первую тренировку", got: finished >= 1 },
@@ -1099,6 +1158,12 @@ const $ = (s, r = document) => r.querySelector(s);
 const app = $("#app");
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const MONTHS = ["янв", "фев", "мар", "апр", "мая", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"];
+const MONTHS_FULL = ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря"];
+const WD = ["вс", "пн", "вт", "ср", "чт", "пт", "сб"];
+const dayLabel = (d) => `${WD[d.getDay()]}, ${d.getDate()} ${MONTHS[d.getMonth()]}`;
+const longDate = (d) => `${d.getDate()} ${MONTHS_FULL[d.getMonth()]}`;
+const today0 = () => { const d = new Date(); d.setHours(0, 0, 0, 0); return d; };
+const daysTo = (d) => Math.round((d - today0()) / 864e5);
 
 let S = store.loadLocal();
 let PLAN = null;
@@ -1251,7 +1316,7 @@ function onboardingView() {
   if (ob.step === 1) {
     return `<div class="ob">
       <button class="nav-back" data-act="ob-back">${I.back}Назад</button>
-      <p class="eyebrow">Шаг 1 из 2</p>
+      <p class="eyebrow">Шаг 1 из 3</p>
       <h1 class="large">Сколько поднимаешь на 5 раз?</h1>
       <p class="muted">Вес, с которым 5 повторов идут чисто. Не знаешь точно — поставь примерно, в первую неделю уточним.</p>
       <div class="card form">
@@ -1264,15 +1329,35 @@ function onboardingView() {
   if (ob.goalSquat == null) ob.goalSquat = suggestGoal(ob.squat5);
   if (ob.goalBench == null) ob.goalBench = suggestGoal(ob.bench5);
   const ts = goalTone(ob.squat5, ob.goalSquat), tb = goalTone(ob.bench5, ob.goalBench);
-  return `<div class="ob">
+  if (ob.step === 2) {
+    return `<div class="ob">
     <button class="nav-back" data-act="ob-back">${I.back}Назад</button>
-    <p class="eyebrow">Шаг 2 из 2</p>
-    <h1 class="large">Цель на тест через 7 недель</h1>
+    <p class="eyebrow">Шаг 2 из 3</p>
+    <h1 class="large">Цель на тест</h1>
     <p class="muted">Максимум на один раз. Мы предложили реальную цифру — можно поднять планку.</p>
     <div class="card form">
       <div class="form-row"><span>Присед <em class="tone ${ts.c}">${ts.t}</em></span>${stepper("ob.goalSquat", ob.goalSquat, "Цель в приседе")}</div>
       <div class="form-row"><span>Жим лёжа <em class="tone ${tb.c}">${tb.t}</em></span>${stepper("ob.goalBench", ob.goalBench, "Цель в жиме")}</div>
     </div>
+    <button class="btn primary wide" data-act="ob-next">Дальше</button>
+  </div>`;
+  }
+  // Шаг 3: человек выбирает день старта, длину цикла и дату теста считает формула.
+  if (!ob.startDate) ob.startDate = isoDate(today0());
+  const weeks = weeksFor(ob);
+  const dates = planDates({ weeks, startDate: ob.startDate });
+  return `<div class="ob">
+    <button class="nav-back" data-act="ob-back">${I.back}Назад</button>
+    <p class="eyebrow">Шаг 3 из 3</p>
+    <h1 class="large">Когда начинаем?</h1>
+    <p class="muted">Выбери день первой тренировки. Дальше по 4 тренировки в неделю.</p>
+    <div class="card form">
+      <div class="form-row"><span>Старт</span><input class="date-input" type="date" data-date="ob" value="${ob.startDate}" min="${isoDate(addDays(today0(), -30))}"></div>
+    </div>
+    <section class="plan-sum">
+      <div class="ps-row"><span class="ps-num num">${weeks}</span><span class="ps-txt"><b>${plural(weeks, "неделя", "недели", "недель")}</b><small>${weeksReason(weeks)}</small></span></div>
+      <div class="ps-row"><span class="ps-ico">🏁</span><span class="ps-txt"><b>Тест ${longDate(dates.test)}</b><small>${dayLabel(dates.test)} · через ${daysTo(dates.test)} ${plural(daysTo(dates.test), "день", "дня", "дней")}</small></span></div>
+    </section>
     <button class="btn primary wide" data-act="ob-done">Поехали</button>
   </div>`;
 }
@@ -1284,9 +1369,13 @@ function headerHTML(s, g, isToday) {
         <button class="chip lvl" data-act="tab" data-tab="progress">Ур. ${g.level.n}</button></div>`
     : "";
   const back = isToday ? "" : `<button class="nav-back" data-act="back">${I.back}План</button>`;
+  const pd = planDates(S.profile);
+  const left = daysTo(pd.test);
+  const when = s.date ? dayLabel(s.date) : "";
+  const sub = isToday && left > 0 ? `<p class="countdown">До теста <b class="num">${left}</b> ${plural(left, "день", "дня", "дней")} · ${longDate(pd.test)}</p>` : "";
   return `${back}<header class="top">
-    <div class="top-row"><p class="eyebrow">Неделя ${s.week} · ${s.n} из ${s.week === 7 ? 2 : 4}</p>${chips}</div>
-    <h1 class="large">${esc(s.title)}</h1></header>`;
+    <div class="top-row"><p class="eyebrow">Неделя ${s.week} · ${when}</p>${chips}</div>
+    <h1 class="large">${esc(s.title)}</h1>${sub}</header>`;
 }
 
 function heroRings(g, s) {
@@ -1421,12 +1510,13 @@ function doneView(g) {
 /* ---------- План ---------- */
 function planView() {
   const all = sessions(), nx = nextSession(), g = game();
-  let h = `<header class="top"><h1 class="large">План</h1><p class="sub">${g.finished} из ${all.length} тренировок</p></header>`;
-  for (let w = 1; w <= 7; w++) {
+  const pd = planDates(S.profile);
+  let h = `<header class="top"><h1 class="large">План</h1><p class="sub">${pd.weeks} ${plural(pd.weeks, "неделя", "недели", "недель")} · ${longDate(pd.start)} — ${longDate(pd.test)} · сделано ${g.finished} из ${all.length}</p></header>`;
+  for (let w = 1; w <= pd.weeks; w++) {
     const ws = all.filter((s) => s.week === w);
     const dn = ws.filter((s) => peek(s.id) && peek(s.id).finished).length;
     const now = nx && nx.week === w;
-    h += `<section class="group${now ? " now" : ""}"><div class="group-head"><span>Неделя ${w}${w === 1 ? " · проверка" : w === 7 ? " · тест" : ""}${now ? ' <em class="now-tag">сейчас</em>' : ""}</span><span class="num">${dn}/${ws.length}</span></div>
+    h += `<section class="group${now ? " now" : ""}"><div class="group-head"><span>Неделя ${w}${w === 1 ? " · проверка" : w === pd.weeks ? " · тест" : ""}${now ? ' <em class="now-tag">сейчас</em>' : ""}</span><span class="num">${dn}/${ws.length}</span></div>
       <div class="wk-bar"><i style="width:${(dn / ws.length) * 100}%"></i></div><div class="card rows">`;
     ws.forEach((s) => {
       const l = peek(s.id);
@@ -1440,7 +1530,7 @@ function planView() {
         if (e.kind === "test") return nm + " " + e.sets.map((x) => fmt(x.w)).join("/");
         return nm + " " + fmt(e.sets[0].w) + "×" + e.sets[0].r + "×" + e.sets.length;
       }).join(" · ");
-      h += `<button class="${cls}" data-act="open" data-sid="${s.id}">${st}<span class="row-main"><span class="row-title">${esc(s.title)}</span><span class="row-sub num">${esc(sum)}</span></span>${I.chev}</button>`;
+      h += `<button class="${cls}" data-act="open" data-sid="${s.id}">${st}<span class="row-main"><span class="row-title">${esc(s.title)}</span><span class="row-sub num">${s.date ? dayLabel(s.date) + " · " : ""}${esc(sum)}</span></span>${I.chev}</button>`;
     });
     h += "</div></section>";
   }
@@ -1540,6 +1630,12 @@ function profileView() {
     h += `<p class="muted small pad">Записи хранятся на этом устройстве.</p>`;
   }
   const ts = goalTone(p.squat5, p.goalSquat), tb = goalTone(p.bench5, p.goalBench);
+  const pd = planDates(p);
+  h += `<section class="group"><div class="group-head"><span>Сроки</span></div><div class="card form">
+      <div class="form-row"><span>Старт</span><input class="date-input" type="date" data-date="p" value="${isoDate(pd.start)}"></div>
+      <div class="form-row"><span>Тест</span><b class="num">${dayLabel(pd.test)}</b></div>
+      <div class="form-row"><span>Длина</span><b class="num">${pd.weeks} ${plural(pd.weeks, "неделя", "недели", "недель")}</b></div></div>
+      <p class="foot">${weeksReason(pd.weeks)}. Сдвинешь старт — сдвинутся все даты.</p></section>`;
   h += `<section class="group"><div class="group-head"><span>Пятёрки</span></div><div class="card form">
       <div class="form-row"><span>Присед</span>${stepper("p.squat5", p.squat5, "Присед на 5 раз")}</div>
       <div class="form-row"><span>Жим лёжа</span>${stepper("p.bench5", p.bench5, "Жим на 5 раз")}</div></div>
@@ -1823,7 +1919,10 @@ document.addEventListener("click", (ev) => {
   if (act === "ob-back") { view.ob.step--; render(); return; }
   if (act === "ob-done") {
     const o = view.ob;
-    S.profile = { squat5: o.squat5, bench5: o.bench5, goalSquat: o.goalSquat, goalBench: o.goalBench, startedAt: Date.now() };
+    S.profile = {
+      squat5: o.squat5, bench5: o.bench5, goalSquat: o.goalSquat, goalBench: o.goalBench, startedAt: Date.now(),
+      startDate: o.startDate || isoDate(today0()), weeks: weeksFor(o),
+    };
     view.ob = null; view.tab = "today"; view.animate = true;
     commit(true); render(); window.scrollTo(0, 0);
     return;
@@ -1927,6 +2026,8 @@ document.addEventListener("click", (ev) => {
     S.profile.bench5 = r25(g.lifts.bench.cur * 0.86);
     S.profile.goalSquat = suggestGoal(S.profile.squat5);
     S.profile.goalBench = suggestGoal(S.profile.bench5);
+    S.profile.startDate = isoDate(today0());
+    S.profile.weeks = weeksFor(S.profile);
     S.logs = {};
     commit(true); go("today");
     return toast("Новый цикл: веса подставлены из твоих результатов");
@@ -1987,6 +2088,13 @@ document.addEventListener("change", (ev) => {
     l.w[t.dataset.ex] = v;
     if (v) S.accW[t.dataset.name] = v;
     return commit();
+  }
+  if (t.dataset && t.dataset.date) {
+    const d = parseISO(t.value);
+    if (!d) return render();
+    if (t.dataset.date === "ob") view.ob.startDate = t.value;
+    else { S.profile.startDate = t.value; commit(true); toast("Даты плана сдвинуты"); }
+    return render();
   }
   if (t.classList && t.classList.contains("step-input")) {
     const v = parseFloat(String(t.value).replace(",", "."));

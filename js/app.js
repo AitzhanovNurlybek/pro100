@@ -1,5 +1,6 @@
 import {
   buildPlan, fmt, r25, plural, KIND, LIFT_NAME, plateList, warmupSteps, techNote, calibLadder, suggestGoal, goalTone,
+  weeksFor, weeksReason, isoDate, parseISO, addDays, planDates,
 } from "./program.js";
 import { computeGame, sessionXP, levelOf } from "./game.js";
 import * as store from "./store.js";
@@ -8,6 +9,12 @@ const $ = (s, r = document) => r.querySelector(s);
 const app = $("#app");
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const MONTHS = ["янв", "фев", "мар", "апр", "мая", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"];
+const MONTHS_FULL = ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря"];
+const WD = ["вс", "пн", "вт", "ср", "чт", "пт", "сб"];
+const dayLabel = (d) => `${WD[d.getDay()]}, ${d.getDate()} ${MONTHS[d.getMonth()]}`;
+const longDate = (d) => `${d.getDate()} ${MONTHS_FULL[d.getMonth()]}`;
+const today0 = () => { const d = new Date(); d.setHours(0, 0, 0, 0); return d; };
+const daysTo = (d) => Math.round((d - today0()) / 864e5);
 
 let S = store.loadLocal();
 let PLAN = null;
@@ -160,7 +167,7 @@ function onboardingView() {
   if (ob.step === 1) {
     return `<div class="ob">
       <button class="nav-back" data-act="ob-back">${I.back}Назад</button>
-      <p class="eyebrow">Шаг 1 из 2</p>
+      <p class="eyebrow">Шаг 1 из 3</p>
       <h1 class="large">Сколько поднимаешь на 5 раз?</h1>
       <p class="muted">Вес, с которым 5 повторов идут чисто. Не знаешь точно — поставь примерно, в первую неделю уточним.</p>
       <div class="card form">
@@ -173,15 +180,35 @@ function onboardingView() {
   if (ob.goalSquat == null) ob.goalSquat = suggestGoal(ob.squat5);
   if (ob.goalBench == null) ob.goalBench = suggestGoal(ob.bench5);
   const ts = goalTone(ob.squat5, ob.goalSquat), tb = goalTone(ob.bench5, ob.goalBench);
-  return `<div class="ob">
+  if (ob.step === 2) {
+    return `<div class="ob">
     <button class="nav-back" data-act="ob-back">${I.back}Назад</button>
-    <p class="eyebrow">Шаг 2 из 2</p>
-    <h1 class="large">Цель на тест через 7 недель</h1>
+    <p class="eyebrow">Шаг 2 из 3</p>
+    <h1 class="large">Цель на тест</h1>
     <p class="muted">Максимум на один раз. Мы предложили реальную цифру — можно поднять планку.</p>
     <div class="card form">
       <div class="form-row"><span>Присед <em class="tone ${ts.c}">${ts.t}</em></span>${stepper("ob.goalSquat", ob.goalSquat, "Цель в приседе")}</div>
       <div class="form-row"><span>Жим лёжа <em class="tone ${tb.c}">${tb.t}</em></span>${stepper("ob.goalBench", ob.goalBench, "Цель в жиме")}</div>
     </div>
+    <button class="btn primary wide" data-act="ob-next">Дальше</button>
+  </div>`;
+  }
+  // Шаг 3: человек выбирает день старта, длину цикла и дату теста считает формула.
+  if (!ob.startDate) ob.startDate = isoDate(today0());
+  const weeks = weeksFor(ob);
+  const dates = planDates({ weeks, startDate: ob.startDate });
+  return `<div class="ob">
+    <button class="nav-back" data-act="ob-back">${I.back}Назад</button>
+    <p class="eyebrow">Шаг 3 из 3</p>
+    <h1 class="large">Когда начинаем?</h1>
+    <p class="muted">Выбери день первой тренировки. Дальше по 4 тренировки в неделю.</p>
+    <div class="card form">
+      <div class="form-row"><span>Старт</span><input class="date-input" type="date" data-date="ob" value="${ob.startDate}" min="${isoDate(addDays(today0(), -30))}"></div>
+    </div>
+    <section class="plan-sum">
+      <div class="ps-row"><span class="ps-num num">${weeks}</span><span class="ps-txt"><b>${plural(weeks, "неделя", "недели", "недель")}</b><small>${weeksReason(weeks)}</small></span></div>
+      <div class="ps-row"><span class="ps-ico">🏁</span><span class="ps-txt"><b>Тест ${longDate(dates.test)}</b><small>${dayLabel(dates.test)} · через ${daysTo(dates.test)} ${plural(daysTo(dates.test), "день", "дня", "дней")}</small></span></div>
+    </section>
     <button class="btn primary wide" data-act="ob-done">Поехали</button>
   </div>`;
 }
@@ -193,9 +220,13 @@ function headerHTML(s, g, isToday) {
         <button class="chip lvl" data-act="tab" data-tab="progress">Ур. ${g.level.n}</button></div>`
     : "";
   const back = isToday ? "" : `<button class="nav-back" data-act="back">${I.back}План</button>`;
+  const pd = planDates(S.profile);
+  const left = daysTo(pd.test);
+  const when = s.date ? dayLabel(s.date) : "";
+  const sub = isToday && left > 0 ? `<p class="countdown">До теста <b class="num">${left}</b> ${plural(left, "день", "дня", "дней")} · ${longDate(pd.test)}</p>` : "";
   return `${back}<header class="top">
-    <div class="top-row"><p class="eyebrow">Неделя ${s.week} · ${s.n} из ${s.week === 7 ? 2 : 4}</p>${chips}</div>
-    <h1 class="large">${esc(s.title)}</h1></header>`;
+    <div class="top-row"><p class="eyebrow">Неделя ${s.week} · ${when}</p>${chips}</div>
+    <h1 class="large">${esc(s.title)}</h1>${sub}</header>`;
 }
 
 function heroRings(g, s) {
@@ -330,12 +361,13 @@ function doneView(g) {
 /* ---------- План ---------- */
 function planView() {
   const all = sessions(), nx = nextSession(), g = game();
-  let h = `<header class="top"><h1 class="large">План</h1><p class="sub">${g.finished} из ${all.length} тренировок</p></header>`;
-  for (let w = 1; w <= 7; w++) {
+  const pd = planDates(S.profile);
+  let h = `<header class="top"><h1 class="large">План</h1><p class="sub">${pd.weeks} ${plural(pd.weeks, "неделя", "недели", "недель")} · ${longDate(pd.start)} — ${longDate(pd.test)} · сделано ${g.finished} из ${all.length}</p></header>`;
+  for (let w = 1; w <= pd.weeks; w++) {
     const ws = all.filter((s) => s.week === w);
     const dn = ws.filter((s) => peek(s.id) && peek(s.id).finished).length;
     const now = nx && nx.week === w;
-    h += `<section class="group${now ? " now" : ""}"><div class="group-head"><span>Неделя ${w}${w === 1 ? " · проверка" : w === 7 ? " · тест" : ""}${now ? ' <em class="now-tag">сейчас</em>' : ""}</span><span class="num">${dn}/${ws.length}</span></div>
+    h += `<section class="group${now ? " now" : ""}"><div class="group-head"><span>Неделя ${w}${w === 1 ? " · проверка" : w === pd.weeks ? " · тест" : ""}${now ? ' <em class="now-tag">сейчас</em>' : ""}</span><span class="num">${dn}/${ws.length}</span></div>
       <div class="wk-bar"><i style="width:${(dn / ws.length) * 100}%"></i></div><div class="card rows">`;
     ws.forEach((s) => {
       const l = peek(s.id);
@@ -349,7 +381,7 @@ function planView() {
         if (e.kind === "test") return nm + " " + e.sets.map((x) => fmt(x.w)).join("/");
         return nm + " " + fmt(e.sets[0].w) + "×" + e.sets[0].r + "×" + e.sets.length;
       }).join(" · ");
-      h += `<button class="${cls}" data-act="open" data-sid="${s.id}">${st}<span class="row-main"><span class="row-title">${esc(s.title)}</span><span class="row-sub num">${esc(sum)}</span></span>${I.chev}</button>`;
+      h += `<button class="${cls}" data-act="open" data-sid="${s.id}">${st}<span class="row-main"><span class="row-title">${esc(s.title)}</span><span class="row-sub num">${s.date ? dayLabel(s.date) + " · " : ""}${esc(sum)}</span></span>${I.chev}</button>`;
     });
     h += "</div></section>";
   }
@@ -449,6 +481,12 @@ function profileView() {
     h += `<p class="muted small pad">Записи хранятся на этом устройстве.</p>`;
   }
   const ts = goalTone(p.squat5, p.goalSquat), tb = goalTone(p.bench5, p.goalBench);
+  const pd = planDates(p);
+  h += `<section class="group"><div class="group-head"><span>Сроки</span></div><div class="card form">
+      <div class="form-row"><span>Старт</span><input class="date-input" type="date" data-date="p" value="${isoDate(pd.start)}"></div>
+      <div class="form-row"><span>Тест</span><b class="num">${dayLabel(pd.test)}</b></div>
+      <div class="form-row"><span>Длина</span><b class="num">${pd.weeks} ${plural(pd.weeks, "неделя", "недели", "недель")}</b></div></div>
+      <p class="foot">${weeksReason(pd.weeks)}. Сдвинешь старт — сдвинутся все даты.</p></section>`;
   h += `<section class="group"><div class="group-head"><span>Пятёрки</span></div><div class="card form">
       <div class="form-row"><span>Присед</span>${stepper("p.squat5", p.squat5, "Присед на 5 раз")}</div>
       <div class="form-row"><span>Жим лёжа</span>${stepper("p.bench5", p.bench5, "Жим на 5 раз")}</div></div>
@@ -732,7 +770,10 @@ document.addEventListener("click", (ev) => {
   if (act === "ob-back") { view.ob.step--; render(); return; }
   if (act === "ob-done") {
     const o = view.ob;
-    S.profile = { squat5: o.squat5, bench5: o.bench5, goalSquat: o.goalSquat, goalBench: o.goalBench, startedAt: Date.now() };
+    S.profile = {
+      squat5: o.squat5, bench5: o.bench5, goalSquat: o.goalSquat, goalBench: o.goalBench, startedAt: Date.now(),
+      startDate: o.startDate || isoDate(today0()), weeks: weeksFor(o),
+    };
     view.ob = null; view.tab = "today"; view.animate = true;
     commit(true); render(); window.scrollTo(0, 0);
     return;
@@ -836,6 +877,8 @@ document.addEventListener("click", (ev) => {
     S.profile.bench5 = r25(g.lifts.bench.cur * 0.86);
     S.profile.goalSquat = suggestGoal(S.profile.squat5);
     S.profile.goalBench = suggestGoal(S.profile.bench5);
+    S.profile.startDate = isoDate(today0());
+    S.profile.weeks = weeksFor(S.profile);
     S.logs = {};
     commit(true); go("today");
     return toast("Новый цикл: веса подставлены из твоих результатов");
@@ -896,6 +939,13 @@ document.addEventListener("change", (ev) => {
     l.w[t.dataset.ex] = v;
     if (v) S.accW[t.dataset.name] = v;
     return commit();
+  }
+  if (t.dataset && t.dataset.date) {
+    const d = parseISO(t.value);
+    if (!d) return render();
+    if (t.dataset.date === "ob") view.ob.startDate = t.value;
+    else { S.profile.startDate = t.value; commit(true); toast("Даты плана сдвинуты"); }
+    return render();
   }
   if (t.classList && t.classList.contains("step-input")) {
     const v = parseFloat(String(t.value).replace(",", "."));

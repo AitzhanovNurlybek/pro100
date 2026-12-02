@@ -78,7 +78,7 @@ export function computeGame(S, sessions) {
   xp += records * 40;
 
   const cal1 = S.logs.w1d1, cal2 = S.logs.w1d2;
-  const test = S.logs.w7d2;
+  const test = S.logs[sessions[sessions.length - 1].id]; // последняя тренировка плана — тест
   const seen = S.seenBadges || [];
   const badges = [
     { id: "first", icon: "🏁", name: "Старт", desc: "Закрыть первую тренировку", got: finished >= 1 },
